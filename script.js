@@ -53,8 +53,8 @@ const defaultInstrumentData = [
 
 // 管理密码
 const ADMIN_PASSWORD = "fjjky1234";
-// API 配置
-const API_BASE_URL = "http://localhost:3000/api";
+// API 配置 - 动态获取当前页面的域名和端口，确保所有设备连接到同一个服务器
+const API_BASE_URL = `${window.location.origin}/api`;
 // 本地存储版本
 const STORAGE_VERSION = "1.0";
 
@@ -2032,13 +2032,23 @@ function showInboundPage() {
     document.getElementById('contractNoPrint').value = '';
     document.getElementById('projectNamePrint').value = '';
     
-    // 生成出入库内容（如果没有数据则生成空表格）
-    if (inventoryData.instruments.length > 0) {
-        generateInventoryContent(inventoryData.instruments);
-    } else {
-        // 如果没有数据，生成空表格
-        generateEmptyInventoryContent();
-    }
+    // 清空inventoryData对象中的数据
+    inventoryData.instruments = [];
+    inventoryData.inboundInfo = {
+        date: '',
+        status: '正常',
+        returner: '',
+        manager: ''
+    };
+    inventoryData.outboundInfo = {
+        date: '',
+        status: '正常',
+        receiver: '',
+        manager: ''
+    };
+    
+    // 清除仪器设备出入库明细表中的内容，直接生成空表格
+    generateEmptyInventoryContent();
     
     // 更新生成时间
     const now = new Date();
@@ -2690,6 +2700,428 @@ function showUsagePage(instrumentId) {
     }
 }
 
+// 初始化使用记录页面功能
+function initUsagePageFunctions() {
+    // 为所有使用记录页面添加打印、导出和导入功能
+    const instrumentIds = ['TE02-055', 'TE02-033', 'TE02-053'];
+    
+    instrumentIds.forEach(instrumentId => {
+        const shortId = instrumentId.replace('TE02-', '');
+        
+        // 打印功能
+        const printBtn = document.getElementById(`printUsage${shortId}Btn`);
+        if (printBtn) {
+            printBtn.addEventListener('click', () => {
+                printUsageRecords(instrumentId);
+            });
+        }
+        
+        // 导出功能
+        const exportBtn = document.getElementById(`exportUsage${shortId}Btn`);
+        if (exportBtn) {
+            exportBtn.addEventListener('click', () => {
+                showExportSelectDialog(instrumentId);
+            });
+        }
+        
+        // 导入功能
+        const importBtn = document.getElementById(`importUsage${shortId}Btn`);
+        const importFile = document.getElementById(`importFile${shortId}`);
+        
+        if (importBtn && importFile) {
+            importBtn.addEventListener('click', () => {
+                importFile.click();
+            });
+            
+            importFile.addEventListener('change', (e) => {
+                handleUsageImport(e, instrumentId);
+            });
+        }
+    });
+}
+
+// 打印使用记录
+function printUsageRecords(instrumentId) {
+    // 直接调用浏览器的打印功能
+    window.print();
+}
+
+// 导出使用记录
+function exportUsageRecords(instrumentId) {
+    // 获取该仪器的使用记录
+    const records = usageRecords[instrumentId] || [];
+    
+    // 准备导出数据
+    const exportData = {
+        instrumentId: instrumentId,
+        exportDate: new Date().toISOString(),
+        records: records
+    };
+    
+    // 创建JSON字符串
+    const jsonString = JSON.stringify(exportData, null, 2);
+    
+    // 创建Blob对象
+    const blob = new Blob([jsonString], { type: 'application/json' });
+    
+    // 创建下载链接
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${instrumentId}_usage_records_${new Date().toISOString().split('T')[0]}.json`;
+    
+    // 触发下载
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    
+    // 释放URL对象
+    URL.revokeObjectURL(url);
+}
+
+// 导出使用记录到Word文档（严格按照模板格式）
+function exportUsageRecordsToWord(instrumentId) {
+    try {
+        // 获取该仪器的使用记录
+        const records = usageRecords[instrumentId] || [];
+        
+        // 获取仪器信息
+        const instrument = instrumentData.find(item => item.id === instrumentId) || {};
+        const instrumentName = instrument.name || '未知仪器';
+        const modelSpec = instrument.spec || '未知型号';
+        
+        // 获取当前年份
+        const currentYear = new Date().getFullYear();
+        
+        // 构建HTML内容，严格按照模板格式
+        let htmlContent = `
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>FJYET-BG-2207A0仪器设备日常使用情况记录表</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: "SimSun", "宋体", serif;
+            font-size: 12px;
+            line-height: 1.5;
+            margin: 0;
+            padding: 0;
+        }
+        .page {
+            width: 210mm;
+            height: 297mm;
+            padding: 20mm 15mm;
+            page-break-after: always;
+            position: relative;
+            background-color: white;
+        }
+        .page:last-child {
+            page-break-after: avoid;
+        }
+        .form-no-text {
+            position: absolute;
+            top: 10mm;
+            left: 15mm;
+            font-size: 12px;
+            color: #000;
+        }
+        .form-title {
+            text-align: center;
+            font-size: 16px;
+            font-weight: bold;
+            margin-top: 15mm;
+            margin-bottom: 10mm;
+        }
+        .form-info {
+            display: flex;
+            justify-content: flex-start;
+            margin-bottom: 5mm;
+            font-size: 12px;
+        }
+        .form-info .item {
+            margin-right: 20mm;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 10mm;
+            page-break-inside: avoid;
+        }
+        th, td {
+            border: 1px solid #000;
+            padding: 4px 2px;
+            text-align: center;
+            font-size: 12px;
+            height: 18px;
+        }
+        th {
+            font-weight: bold;
+        }
+        .footer-notes {
+            margin-top: 20mm;
+            padding-top: 5mm;
+            border-top: 1px solid #000;
+            font-size: 12px;
+            line-height: 1.8;
+        }
+        .footer-notes div {
+            margin-bottom: 2mm;
+        }
+    </style>
+</head>
+<body>
+`;
+        
+        // 计算需要多少页
+        const recordsPerPage = 15; // 模板每页显示15行记录
+        const totalPages = Math.ceil(records.length / recordsPerPage);
+        
+        // 为每一页生成内容
+        for (let page = 0; page < totalPages; page++) {
+            // 获取当前页的记录
+            const startIndex = page * recordsPerPage;
+            const endIndex = Math.min(startIndex + recordsPerPage, records.length);
+            const pageRecords = records.slice(startIndex, endIndex);
+            
+            // 生成页面内容
+            htmlContent += `
+    <div class="page">
+        <div class="form-no-text">FJYET-BG-2207A/0</div>
+        <div class="form-title">FJYET-BG-2207A0仪器设备日常使用情况记录表</div>
+        <div class="form-info">
+            <div class="item">年度：${currentYear}</div>
+        </div>
+        <div class="form-info">
+            <div class="item">管理编号：${instrumentId}</div>
+            <div class="item">仪器设备名称：${instrumentName}</div>
+            <div class="item">型号规格：${modelSpec}</div>
+        </div>
+        <table>
+            <thead>
+                <tr>
+                    <th>序号</th>
+                    <th>使用日期</th>
+                    <th>使用前工作状态</th>
+                    <th>使用时工作状态</th>
+                    <th>使用人员</th>
+                    <th>样品编号/项目名称</th>
+                </tr>
+            </thead>
+            <tbody>
+`;
+            
+            // 添加记录行
+            pageRecords.forEach((record, index) => {
+                htmlContent += `
+                <tr>
+                    <td>${startIndex + index + 1}</td>
+                    <td>${record.formattedDate || record.date}</td>
+                    <td>${record.preStatus}</td>
+                    <td>${record.duringStatus}</td>
+                    <td>${record.person}</td>
+                    <td>${record.sample}</td>
+                </tr>
+`;
+            });
+            
+            // 如果当前页记录不足，添加空行
+            if (pageRecords.length < recordsPerPage) {
+                for (let i = pageRecords.length; i < recordsPerPage; i++) {
+                    htmlContent += `
+                <tr>
+                    <td></td>
+                    <td></td>
+                    <td></td>
+                    <td></td>
+                    <td></td>
+                    <td></td>
+                </tr>
+`;
+                }
+            }
+            
+            htmlContent += `
+            </tbody>
+        </table>
+        <div class="footer-notes">
+            <div>说明：1、本表用于记录仪器设备日常使用情况，使用前及使用时应检查仪器设备的工作状态。</div>
+            <div>2、使用人员应如实填写使用记录，确保记录的真实性和完整性。</div>
+            <div>3、仪器设备管理员应定期检查使用记录，及时发现和处理仪器设备存在的问题。</div>
+        </div>
+    </div>
+`;
+        }
+        
+        // 闭合HTML标签
+        htmlContent += `
+</body>
+</html>
+`;
+        
+        // 创建Blob对象并下载
+        const blob = new Blob([htmlContent], { type: 'application/msword' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `FJYET-BG-2207A0仪器设备日常使用情况记录表_${instrumentId}_${currentYear}.doc`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        
+        // 显示成功消息
+        showMessage('使用记录已成功导出到Word文档', 'success');
+    }
+}
+
+// 选择性导出相关功能
+let currentExportInstrumentId = '';
+
+// 显示选择性导出对话框
+function showExportSelectDialog(instrumentId) {
+    currentExportInstrumentId = instrumentId;
+    const overlay = document.getElementById('exportSelectDialogOverlay');
+    if (overlay) {
+        overlay.classList.add('active');
+    }
+}
+
+// 隐藏选择性导出对话框
+function hideExportSelectDialog() {
+    const overlay = document.getElementById('exportSelectDialogOverlay');
+    if (overlay) {
+        overlay.classList.remove('active');
+    }
+    currentExportInstrumentId = '';
+}
+
+// 初始化选择性导出对话框事件
+function initExportSelectDialog() {
+    // 确认按钮点击事件
+    const confirmBtn = document.getElementById('exportSelectConfirm');
+    if (confirmBtn) {
+        confirmBtn.addEventListener('click', () => {
+            // 获取所有选中的仪器
+            const checkboxes = document.querySelectorAll('.export-select-item input[type="checkbox"]');
+            const selectedInstruments = [];
+            checkboxes.forEach(checkbox => {
+                if (checkbox.checked) {
+                    selectedInstruments.push(checkbox.value);
+                }
+            });
+            
+            // 导出所有选中的仪器记录
+            if (selectedInstruments.length > 0) {
+                selectedInstruments.forEach(instrumentId => {
+                    exportUsageRecordsToWord(instrumentId);
+                });
+            } else {
+                showMessage('请至少选择一台仪器进行导出', 'warning');
+            }
+            
+            // 隐藏对话框
+            hideExportSelectDialog();
+        });
+    }
+    
+    // 取消按钮点击事件
+    const cancelBtn = document.getElementById('exportSelectCancel');
+    if (cancelBtn) {
+        cancelBtn.addEventListener('click', hideExportSelectDialog);
+    }
+    
+    // 点击遮罩层关闭对话框
+    const overlay = document.getElementById('exportSelectDialogOverlay');
+    if (overlay) {
+        overlay.addEventListener('click', (e) => {
+            if (e.target === overlay) {
+                hideExportSelectDialog();
+            }
+        });
+    }
+}
+
+// 在页面加载完成后初始化选择性导出对话框
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initExportSelectDialog);
+} else {
+    initExportSelectDialog();
+}
+
+// 处理使用记录导入
+function handleUsageImport(event, instrumentId) {
+    const file = event.target.files[0];
+    if (!file) return;
+    
+    // 验证文件类型
+    if (file.type !== 'application/json') {
+        showMessage('请选择JSON格式的文件', 'error');
+        return;
+    }
+    
+    const reader = new FileReader();
+    
+    reader.onload = async (e) => {
+        try {
+            const importData = JSON.parse(e.target.result);
+            
+            // 验证导入数据格式
+            if (!importData.instrumentId || !Array.isArray(importData.records)) {
+                showMessage('导入文件格式不正确', 'error');
+                return;
+            }
+            
+            // 验证仪器ID匹配
+            if (importData.instrumentId !== instrumentId) {
+                showMessage('导入文件的仪器ID与当前页面不匹配', 'error');
+                return;
+            }
+            
+            // 合并使用记录（保留现有记录，添加新记录）
+            const existingRecords = usageRecords[instrumentId] || [];
+            const newRecords = importData.records.filter(newRecord => {
+                // 检查是否已存在相同的记录（根据使用日期和使用人员）
+                return !existingRecords.some(existing => 
+                    existing.date === newRecord.date && 
+                    existing.person === newRecord.person
+                );
+            });
+            
+            // 合并记录
+            usageRecords[instrumentId] = [...existingRecords, ...newRecords];
+            
+            // 保存到服务器
+            await saveUsageRecords();
+            
+            // 更新表格
+            generateUsageTable(instrumentId);
+            
+            // 显示成功消息
+            showMessage(`成功导入 ${newRecords.length} 条使用记录`, 'success');
+            
+        } catch (error) {
+            console.error('导入使用记录出错:', error);
+            showMessage('导入文件解析失败，请检查文件格式', 'error');
+        }
+    };
+    
+    reader.onerror = () => {
+        showMessage('文件读取失败', 'error');
+    };
+    
+    // 读取文件
+    reader.readAsText(file);
+    
+    // 清空文件输入
+    event.target.value = '';
+}
+
 // 返回主页面
 function backToMainPage() {
     // 隐藏所有使用表页面
@@ -3154,6 +3586,9 @@ document.addEventListener('DOMContentLoaded', async function() {
     
     // 更新选中计数
     updateSelectedCount();
+    
+    // 初始化使用记录页面功能
+    initUsagePageFunctions();
     
     // 显示加载状态
     console.log("仪器查询系统已加载，数据已从服务器恢复");
